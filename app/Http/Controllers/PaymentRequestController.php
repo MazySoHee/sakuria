@@ -7,6 +7,7 @@ use App\Models\PaymentRequest;
 use App\Support\Solana;
 use chillerlan\QRCode\QRCode;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -23,9 +24,9 @@ class PaymentRequestController extends Controller
     public function index(Request $request)
     {
         return view('payment-requests.index', [
-            'wallet'   => $request->user()->solana_address,
-            'cluster'  => config('services.solana.send_cluster'),
-            'coins'    => $this->coins(),
+            'wallet' => $request->user()->solana_address,
+            'cluster' => config('services.solana.send_cluster'),
+            'coins' => $this->coins(),
             'requests' => PaymentRequest::latest()->limit(50)->get(),
         ]);
     }
@@ -34,9 +35,9 @@ class PaymentRequestController extends Controller
     {
         $coins = $this->coins();
         $data = $request->validate([
-            'coin'   => ['required', Rule::in(array_keys($coins))],
+            'coin' => ['required', Rule::in(array_keys($coins))],
             'amount' => ['required', 'numeric', 'gt:0', 'max:1000000', 'decimal:0,9'],
-            'note'   => ['nullable', 'string', 'max:100'],
+            'note' => ['nullable', 'string', 'max:100'],
         ], ['amount.gt' => 'Jumlah harus lebih dari 0.', 'amount.decimal' => 'Maksimal 9 angka di belakang koma.']);
 
         $wallet = $request->user()->solana_address;
@@ -45,13 +46,13 @@ class PaymentRequestController extends Controller
         }
         $cluster = config('services.solana.send_cluster');
         $decimals = Solana::SEND_TOKENS[$cluster][$data['coin']][1] ?? 9;
-        if (preg_match('/\.\d{' . ($decimals + 1) . ',}$/', (string) $data['amount'])) {
+        if (preg_match('/\.\d{'.($decimals + 1).',}$/', (string) $data['amount'])) {
             throw ValidationException::withMessages(['amount' => "Maksimal {$decimals} angka di belakang koma untuk {$coins[$data['coin']]}."]);
         }
 
         $paymentRequest = PaymentRequest::create($data + [
             'recipient' => $wallet,
-            'network'   => $cluster,
+            'network' => $cluster,
             'reference' => Solana::base58Encode(random_bytes(32)), // kunci acak: hanya penanda, tidak perlu titik ed25519
         ]);
 
@@ -63,10 +64,37 @@ class PaymentRequestController extends Controller
         $url = $paymentRequest->solanaPayUrl();
 
         return view('payment-requests.show', [
-            'pr'  => $paymentRequest,
+            'pr' => $paymentRequest,
             'url' => $url,
-            'qr'  => $paymentRequest->paid_at ? null : (new QRCode)->render($url), // data URI SVG
+            'qr' => $paymentRequest->paid_at ? null : (new QRCode)->render($url), // data URI SVG
+            'statusUrl' => route('payment-requests.status', $paymentRequest),
         ]);
+    }
+
+    /** Halaman bayar publik (tautan bertanda tangan): pembayar tidak perlu akun Sakuria */
+    public function publicShow(int $id)
+    {
+        $pr = $this->publicRequest($id);
+        $url = $pr->solanaPayUrl();
+
+        return view('payment-requests.public', [
+            'pr' => $pr,
+            'url' => $url,
+            'qr' => $pr->paid_at ? null : (new QRCode)->render($url),
+            'statusUrl' => URL::signedRoute('pay.status', $pr->id),
+            'owner' => strtok((string) $pr->user?->name, ' '),
+        ]);
+    }
+
+    public function publicStatus(int $id)
+    {
+        return $this->status($this->publicRequest($id));
+    }
+
+    /** Tanpa cakupan pemilik: pembayar yang kebetulan login dengan akun lain tetap bisa membuka tautan */
+    private function publicRequest(int $id): PaymentRequest
+    {
+        return PaymentRequest::withoutGlobalScope('owner')->findOrFail($id);
     }
 
     /** Dipanggil berkala oleh halaman QR selama belum lunas */

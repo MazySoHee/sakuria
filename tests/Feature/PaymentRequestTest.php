@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Models\CryptoHolding;
 use App\Models\PaymentRequest;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 
 class PaymentRequestTest extends TestCase
@@ -14,12 +16,16 @@ class PaymentRequestTest extends TestCase
     use RefreshDatabase;
 
     private const ME = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';    // wallet penerima (pengguna)
+
     private const PAYER = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNpDvsPBvVnuoZp8Rr';
+
     private const USDC = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
 
     private User $user;
+
     /** Jawaban RPC tiruan: transaksi yang menyebut reference */
     private ?array $chainTx = null;
+
     private bool $rpcDown = false;
 
     protected function setUp(): void
@@ -64,7 +70,7 @@ class PaymentRequestTest extends TestCase
         $this->post(route('payment-requests.store'), ['coin' => 'solana', 'amount' => '0.25', 'note' => 'patungan makan'])
             ->assertRedirect(route('payment-requests.show', $pr = PaymentRequest::sole()));
 
-        $this->assertMatchesRegularExpression('/^solana:' . self::ME . '\?amount=0\.25&reference=[1-9A-HJ-NP-Za-km-z]{32,44}&label=Sakuria&message=patungan%20makan$/', $pr->solanaPayUrl());
+        $this->assertMatchesRegularExpression('/^solana:'.self::ME.'\?amount=0\.25&reference=[1-9A-HJ-NP-Za-km-z]{32,44}&label=Sakuria&message=patungan%20makan$/', $pr->solanaPayUrl());
         $this->get(route('payment-requests.show', $pr))->assertOk()->assertSee('data:image/svg+xml;base64,', false)->assertSee('0,25 SOL')->assertSee('Menunggu pembayaran');
 
         $this->getJson(route('payment-requests.status', $pr))->assertOk()->assertJson(['paid' => false]); // belum ada transaksi
@@ -82,7 +88,7 @@ class PaymentRequestTest extends TestCase
     {
         $this->post(route('payment-requests.store'), ['coin' => 'usd-coin', 'amount' => '1.5']);
         $pr = PaymentRequest::sole();
-        $this->assertStringContainsString('amount=1.5&spl-token=' . self::USDC . '&reference=', $pr->solanaPayUrl());
+        $this->assertStringContainsString('amount=1.5&spl-token='.self::USDC.'&reference=', $pr->solanaPayUrl());
 
         $this->chainTx = $this->usdcTx('', '1000000'); // akun token baru, hanya 1 USDC
         $this->getJson(route('payment-requests.status', $pr))->assertJson(['paid' => false]);
@@ -113,6 +119,58 @@ class PaymentRequestTest extends TestCase
         $this->actingAs(User::factory()->create());
         $this->get(route('payment-requests.show', $pr))->assertNotFound();
         $this->getJson(route('payment-requests.status', $pr))->assertNotFound();
+        $this->delete(route('payment-requests.destroy', $pr))->assertNotFound();
+    }
+
+    private function request(): PaymentRequest
+    {
+        $this->post(route('payment-requests.store'), ['coin' => 'solana', 'amount' => '0.25', 'note' => 'patungan makan']);
+
+        return PaymentRequest::sole();
+    }
+
+    public function test_paid_amount_is_added_to_crypto_holdings_once(): void
+    {
+        $pr = $this->request();
+        $this->chainTx = $this->solTx(250_000_000);
+        $this->getJson(route('payment-requests.status', $pr))->assertJson(['paid' => true]);
+        $this->getJson(route('payment-requests.status', $pr))->assertJson(['paid' => true]);
+
+        $holding = CryptoHolding::sole();
+        $this->assertSame(['solana', '0.2500000000', 'Minta bayar: patungan makan', $this->user->id], [$holding->coin, $holding->quantity, $holding->note, $holding->user_id]);
+        $this->get(route('payment-requests.show', $pr))->assertSee('Sudah masuk Aset Crypto')->assertDontSee('Tautan bayar');
+    }
+
+    public function test_share_link_lets_payer_pay_without_account(): void
+    {
+        $pr = $this->request();
+        $link = $pr->shareUrl();
+        $this->get(route('payment-requests.show', $pr))->assertSee('Tautan bayar')->assertSee(e($link), false)->assertSee('wa.me');
+
+        auth()->logout();
+        $this->get($link)->assertOk()->assertSee(strtok($this->user->name, ' ').' meminta pembayaran')
+            ->assertSee('0,25 SOL')->assertSee('data:image/svg+xml;base64,', false)->assertDontSee($this->user->phone);
+
+        // Tanpa tanda tangan atau dengan id lain: ditolak
+        $this->get(route('pay.show', $pr->id))->assertForbidden();
+        $this->get(str_replace('/bayar/'.$pr->id, '/bayar/'.($pr->id + 1), $link))->assertForbidden();
+
+        // Pembayar memantau dari HP-nya; aset tetap masuk ke pemilik permintaan
+        $status = URL::signedRoute('pay.status', $pr->id);
+        $this->getJson($status)->assertJson(['paid' => false]);
+        $this->chainTx = $this->solTx(250_000_000);
+        $this->getJson($status)->assertJson(['paid' => true]);
+        $this->assertSame($this->user->id, CryptoHolding::sole()->user_id);
+        $this->get($link)->assertSee('Pembayaran diterima')->assertDontSee('data:image/svg+xml', false);
+    }
+
+    public function test_other_logged_in_user_can_pay_via_link_but_not_manage(): void
+    {
+        $pr = $this->request();
+
+        $this->actingAs(User::factory()->create(['phone' => '089999999996']));
+        $this->get($pr->shareUrl())->assertOk()->assertSee('0,25 SOL');
+        $this->get(route('payment-requests.show', $pr))->assertNotFound();
         $this->delete(route('payment-requests.destroy', $pr))->assertNotFound();
     }
 }

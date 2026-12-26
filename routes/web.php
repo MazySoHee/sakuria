@@ -34,6 +34,9 @@ use App\Http\Middleware\PinLock;
 use Illuminate\Support\Facades\Route;
 
 Route::view('/privasi', 'privacy')->name('privacy');
+// Halaman bayar untuk dibagikan: tanpa login, hanya lewat tautan bertanda tangan
+Route::get('/bayar/{id}', [PaymentRequestController::class, 'publicShow'])->name('pay.show')->whereNumber('id')->middleware(['signed', 'throttle:30,1,pay.show']);
+Route::get('/bayar/{id}/status', [PaymentRequestController::class, 'publicStatus'])->name('pay.status')->whereNumber('id')->middleware(['signed', 'throttle:40,1,pay.status']);
 Route::view('/syarat', 'terms')->name('terms');
 // Tamu melihat halaman depan, pengguna yang sudah masuk langsung ke Beranda
 Route::get('/', fn () => auth()->check() ? redirect()->route('dashboard') : view('welcome'))->name('home');

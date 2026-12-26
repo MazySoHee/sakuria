@@ -5,6 +5,9 @@ namespace App\Models;
 use App\Models\Concerns\BelongsToUser;
 use App\Support\Solana;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\URL;
 
 /** Permintaan bayar lewat QR Solana Pay; dianggap lunas setelah transaksinya ditemukan & cocok di blockchain */
 class PaymentRequest extends Model
@@ -14,6 +17,11 @@ class PaymentRequest extends Model
     protected $fillable = ['recipient', 'coin', 'amount', 'note', 'network', 'reference'];
 
     protected $casts = ['amount' => 'decimal:10', 'paid_at' => 'datetime'];
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
 
     public function symbol(): string
     {
@@ -36,20 +44,26 @@ class PaymentRequest extends Model
     public function solanaPayUrl(): string
     {
         $query = array_filter([
-            'amount'    => $this->plainAmount(),
+            'amount' => $this->plainAmount(),
             'spl-token' => $this->token()[0] ?? null,
             'reference' => $this->reference,
-            'label'     => config('app.name'),
-            'message'   => $this->note,
+            'label' => config('app.name'),
+            'message' => $this->note,
         ]);
 
-        return 'solana:' . $this->recipient . '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+        return 'solana:'.$this->recipient.'?'.http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+    }
+
+    /** Tautan halaman bayar untuk dibagikan; ditandatangani agar id lain tidak bisa ditebak */
+    public function shareUrl(): string
+    {
+        return URL::signedRoute('pay.show', $this->id);
     }
 
     public function explorerUrl(): ?string
     {
         return $this->tx_signature
-            ? 'https://explorer.solana.com/tx/' . $this->tx_signature . ($this->network === 'mainnet' ? '' : '?cluster=' . $this->network)
+            ? 'https://explorer.solana.com/tx/'.$this->tx_signature.($this->network === 'mainnet' ? '' : '?cluster='.$this->network)
             : null;
     }
 
@@ -70,11 +84,20 @@ class PaymentRequest extends Model
                 continue;
             }
             if (($tx['meta']['err'] ?? null) === null && bccomp($this->received($tx), $this->rawAmount()) >= 0) {
-                $this->forceFill([
-                    'tx_signature' => $sig['signature'],
-                    'payer'        => $tx['transaction']['message']['accountKeys'][0]['pubkey'] ?? null,
-                    'paid_at'      => now(),
-                ])->save();
+                DB::transaction(function () use ($sig, $tx) {
+                    $this->forceFill([
+                        'tx_signature' => $sig['signature'],
+                        'payer' => $tx['transaction']['message']['accountKeys'][0]['pubkey'] ?? null,
+                        'paid_at' => now(),
+                    ])->save();
+                    // Koin yang diterima langsung masuk Aset Crypto pemilik (user_id eksplisit: bisa dipanggil dari halaman bayar publik)
+                    CryptoHolding::create([
+                        'user_id' => $this->user_id,
+                        'coin' => $this->coin,
+                        'quantity' => $this->amount,
+                        'note' => mb_substr('Minta bayar'.($this->note ? ': '.$this->note : ''), 0, 100),
+                    ]);
+                });
 
                 return true;
             }
