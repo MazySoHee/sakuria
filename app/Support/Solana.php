@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Http;
 class Solana
 {
     public const LAMPORTS_PER_SOL = '1000000000';
+
     /** Biaya dasar satu tanda tangan; dipakai untuk cek saldo sebelum menyiapkan transaksi */
     public const BASE_FEE_LAMPORTS = 5000;
 
@@ -36,11 +37,11 @@ class Solana
         }
         $bytes = '';
         while (bccomp($n, '0') > 0) {
-            $bytes = chr((int) bcmod($n, '256')) . $bytes;
+            $bytes = chr((int) bcmod($n, '256')).$bytes;
             $n = bcdiv($n, '256', 0);
         }
 
-        return str_repeat("\0", strspn($s, '1')) . $bytes; // setiap '1' di depan = satu byte nol
+        return str_repeat("\0", strspn($s, '1')).$bytes; // setiap '1' di depan = satu byte nol
     }
 
     public static function base58Encode(string $bytes): string
@@ -51,11 +52,11 @@ class Solana
         }
         $out = '';
         while (bccomp($n, '0') > 0) {
-            $out = self::ALPHABET[(int) bcmod($n, '58')] . $out;
+            $out = self::ALPHABET[(int) bcmod($n, '58')].$out;
             $n = bcdiv($n, '58', 0);
         }
 
-        return str_repeat('1', strspn($bytes, "\0")) . $out;
+        return str_repeat('1', strspn($bytes, "\0")).$out;
     }
 
     /** "0.5" SOL -> "500000000" lamport (string, tanpa pembulatan float) */
@@ -82,21 +83,41 @@ class Solana
         }
 
         // Instruksi System Program "Transfer": u32 LE 2 + u64 LE lamport
-        $data = pack('V', 2) . self::u64le($lamports);
+        $data = pack('V', 2).self::u64le($lamports);
 
         $memoKey = $memo === null ? '' : self::publicKey(self::MEMO_PROGRAM);
-        $message = chr(1) . chr(0) . chr($memo === null ? 1 : 2)    // header: 1 penanda tangan, 0 signed read-only, sisanya unsigned read-only
-            . chr($memo === null ? 3 : 4) . $fromKey . $toKey . str_repeat("\0", 32) . $memoKey // akun: pengirim, penerima, System Program (11111…), [Memo]
-            . $hash                                                  // recent blockhash
-            . chr($memo === null ? 1 : 2)                            // jumlah instruksi
-            . chr(2) . chr(2) . chr(0) . chr(1) . chr(strlen($data)) . $data // program #2, akun [0,1], data
-            . ($memo === null ? '' : chr(3) . chr(1) . chr(0) . self::shortVec(strlen($memo)) . $memo); // Memo (#3), ditandatangani akun #0
+        $message = chr(1).chr(0).chr($memo === null ? 1 : 2)    // header: 1 penanda tangan, 0 signed read-only, sisanya unsigned read-only
+            .chr($memo === null ? 3 : 4).$fromKey.$toKey.str_repeat("\0", 32).$memoKey // akun: pengirim, penerima, System Program (11111…), [Memo]
+            .$hash                                                  // recent blockhash
+            .chr($memo === null ? 1 : 2)                            // jumlah instruksi
+            .chr(2).chr(2).chr(0).chr(1).chr(strlen($data)).$data // program #2, akun [0,1], data
+            .($memo === null ? '' : chr(3).chr(1).chr(0).self::shortVec(strlen($memo)).$memo); // Memo (#3), ditandatangani akun #0
 
-        return chr(1) . str_repeat("\0", 64) . $message;            // 1 slot tanda tangan, masih kosong
+        return chr(1).str_repeat("\0", 64).$message;            // 1 slot tanda tangan, masih kosong
+    }
+
+    /** Transaksi berisi satu instruksi Memo saja (tanpa transfer), ditandatangani & dibayar biayanya oleh $from */
+    public static function memoTransaction(string $from, string $blockhash, string $memo): string
+    {
+        $fromKey = self::publicKey($from);
+        $hash = self::base58Decode($blockhash);
+        if ($fromKey === null || strlen($hash) !== 32 || $memo === '' || strlen($memo) > 200) {
+            throw new \InvalidArgumentException('Alamat, blockhash, atau memo tidak valid.');
+        }
+
+        $message = chr(1).chr(0).chr(1)                      // header: 1 penanda tangan, Memo Program read-only
+            .chr(2).$fromKey.self::publicKey(self::MEMO_PROGRAM)
+            .$hash
+            .chr(1)                                           // satu instruksi
+            .chr(1).chr(1).chr(0).self::shortVec(strlen($memo)).$memo; // Memo (#1), ditandatangani akun #0
+
+        return chr(1).str_repeat("\0", 64).$message;
     }
 
     public const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+
     public const ATA_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
+
     /** Memo Program v2: teks UTF-8 yang tersimpan permanen di transaksi */
     public const MEMO_PROGRAM = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 
@@ -104,7 +125,7 @@ class Solana
     public const SEND_TOKENS = [
         'mainnet' => [
             'usd-coin' => ['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 6],
-            'tether'   => ['Es9vMFrzaCERmJfrF4H2FYD4KCoNpDvsPBvVnuoZp8Rr', 6],
+            'tether' => ['Es9vMFrzaCERmJfrF4H2FYD4KCoNpDvsPBvVnuoZp8Rr', 6],
         ],
         'devnet' => [
             'usd-coin' => ['4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU', 6], // USDC devnet dari Circle (faucet.circle.com)
@@ -114,10 +135,10 @@ class Solana
     /** Alamat akun token (ATA) milik $owner untuk $mint: PDA dari [owner, Token Program, mint] di program ATA */
     public static function associatedTokenAddress(string $owner, string $mint): string
     {
-        $seeds = self::publicKey($owner) . self::publicKey(self::TOKEN_PROGRAM) . self::publicKey($mint);
+        $seeds = self::publicKey($owner).self::publicKey(self::TOKEN_PROGRAM).self::publicKey($mint);
         $program = self::publicKey(self::ATA_PROGRAM);
         for ($bump = 255; $bump >= 0; $bump--) {
-            $hash = hash('sha256', $seeds . chr($bump) . $program . 'ProgramDerivedAddress', true);
+            $hash = hash('sha256', $seeds.chr($bump).$program.'ProgramDerivedAddress', true);
             if (! self::isOnCurve($hash)) {
                 return self::base58Encode($hash);
             }
@@ -130,7 +151,7 @@ class Solana
     {
         $p = '57896044618658097711785492504343953926634992332820282019728792003956564819949'; // 2^255 - 19
         $d = '37095705934669439343138083508754565189542113879843219016388785533085940283555'; // -121665/121666 mod p
-        $bytes[31] = chr(ord($bytes[31]) & 0x7f); // bit tertinggi = tanda x, bukan bagian y
+        $bytes[31] = chr(ord($bytes[31]) & 0x7F); // bit tertinggi = tanda x, bukan bagian y
         $y = '0';
         for ($i = 31; $i >= 0; $i--) {
             $y = bcadd(bcmul($y, '256', 0), (string) ord($bytes[$i]), 0);
@@ -163,22 +184,22 @@ class Solana
         }
 
         $keys = $fromKey                                                   // 0 pengirim (penanda tangan, bayar biaya)
-            . self::publicKey(self::associatedTokenAddress($from, $mint))  // 1 ATA pengirim (writable)
-            . self::publicKey(self::associatedTokenAddress($to, $mint))    // 2 ATA penerima (writable)
-            . $toKey . $mintKey . str_repeat("\0", 32)                     // 3 penerima, 4 mint, 5 System Program
-            . self::publicKey(self::TOKEN_PROGRAM) . self::publicKey(self::ATA_PROGRAM) // 6, 7
-            . ($memo === null ? '' : self::publicKey(self::MEMO_PROGRAM));  // 8 (bila ada memo)
+            .self::publicKey(self::associatedTokenAddress($from, $mint))  // 1 ATA pengirim (writable)
+            .self::publicKey(self::associatedTokenAddress($to, $mint))    // 2 ATA penerima (writable)
+            .$toKey.$mintKey.str_repeat("\0", 32)                     // 3 penerima, 4 mint, 5 System Program
+            .self::publicKey(self::TOKEN_PROGRAM).self::publicKey(self::ATA_PROGRAM) // 6, 7
+            .($memo === null ? '' : self::publicKey(self::MEMO_PROGRAM));  // 8 (bila ada memo)
 
-        $transfer = chr(12) . self::u64le($amount) . chr($decimals);       // Token Program "TransferChecked"
-        $message = chr(1) . chr(0) . chr($memo === null ? 5 : 6)           // 1 penanda tangan, akun read-only: 3–7 (+ Memo)
-            . chr($memo === null ? 8 : 9) . $keys
-            . $hash
-            . chr($memo === null ? 2 : 3)
-            . chr(7) . chr(6) . chr(0) . chr(2) . chr(3) . chr(4) . chr(5) . chr(6) . chr(1) . chr(1) // ATA "CreateIdempotent"
-            . chr(6) . chr(4) . chr(1) . chr(4) . chr(2) . chr(0) . chr(strlen($transfer)) . $transfer
-            . ($memo === null ? '' : chr(8) . chr(1) . chr(0) . self::shortVec(strlen($memo)) . $memo);
+        $transfer = chr(12).self::u64le($amount).chr($decimals);       // Token Program "TransferChecked"
+        $message = chr(1).chr(0).chr($memo === null ? 5 : 6)           // 1 penanda tangan, akun read-only: 3–7 (+ Memo)
+            .chr($memo === null ? 8 : 9).$keys
+            .$hash
+            .chr($memo === null ? 2 : 3)
+            .chr(7).chr(6).chr(0).chr(2).chr(3).chr(4).chr(5).chr(6).chr(1).chr(1) // ATA "CreateIdempotent"
+            .chr(6).chr(4).chr(1).chr(4).chr(2).chr(0).chr(strlen($transfer)).$transfer
+            .($memo === null ? '' : chr(8).chr(1).chr(0).self::shortVec(strlen($memo)).$memo);
 
-        return chr(1) . str_repeat("\0", 64) . $message;
+        return chr(1).str_repeat("\0", 64).$message;
     }
 
     /** @throws \RuntimeException dengan kode error RPC (mis. -32015) atau status HTTP, dan pesan utuh */
@@ -191,7 +212,7 @@ class Solana
         }
 
         $error = is_array($res) ? ($res['error'] ?? null) : null;
-        throw new \RuntimeException("Solana RPC {$method}: " . ($error['message'] ?? 'HTTP ' . $response->status()), (int) ($error['code'] ?? $response->status()));
+        throw new \RuntimeException("Solana RPC {$method}: ".($error['message'] ?? 'HTTP '.$response->status()), (int) ($error['code'] ?? $response->status()));
     }
 
     /** Beberapa panggilan dalam satu permintaan HTTP (JSON-RPC batch). Hasil urut sesuai $paramsList: ['result' => …] atau ['error' => …]. */
@@ -203,7 +224,7 @@ class Solana
         $res = $response->json();
         if (! $response->successful() || ! is_array($res) || ! array_is_list($res)) {
             $error = is_array($res) ? ($res['error'] ?? null) : null;
-            throw new \RuntimeException("Solana RPC {$method} (batch): " . ($error['message'] ?? 'HTTP ' . $response->status()), (int) ($error['code'] ?? $response->status()));
+            throw new \RuntimeException("Solana RPC {$method} (batch): ".($error['message'] ?? 'HTTP '.$response->status()), (int) ($error['code'] ?? $response->status()));
         }
 
         $byId = array_column($res, null, 'id');
@@ -242,7 +263,7 @@ class Solana
                     $retry[] = $sig;
                     $version = max($version, $v);
                 } else {
-                    throw new \RuntimeException('Solana RPC getTransaction: ' . ($items[$i]['error']['message'] ?? 'tidak diketahui'), (int) ($items[$i]['error']['code'] ?? 0));
+                    throw new \RuntimeException('Solana RPC getTransaction: '.($items[$i]['error']['message'] ?? 'tidak diketahui'), (int) ($items[$i]['error']['code'] ?? 0));
                 }
             }
             $todo = $retry;
@@ -267,7 +288,7 @@ class Solana
     {
         $out = '';
         do {
-            $byte = $n & 0x7f;
+            $byte = $n & 0x7F;
             $n >>= 7;
             $out .= chr($n ? $byte | 0x80 : $byte);
         } while ($n);

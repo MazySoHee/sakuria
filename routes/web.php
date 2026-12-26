@@ -16,6 +16,7 @@ use App\Http\Controllers\PaymentRequestController;
 use App\Http\Controllers\PriceAlertController;
 use App\Http\Controllers\RecurringTransactionController;
 use App\Http\Controllers\ReportController;
+use App\Http\Controllers\ReportProofController;
 use App\Http\Controllers\SavingsGoalController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\SolanaSendController;
@@ -134,6 +135,8 @@ Route::middleware(['auth', PinLock::class])->group(function () {
     Route::get('/acara/{tag}', [EventController::class, 'show'])->name('events.show')->where('tag', '[\pL\pN_]{2,40}');
     Route::get('/rekap/{year?}', [YearRecapController::class, 'show'])->name('recap.show')->whereNumber('year');
     Route::get('/laporan', [ReportController::class, 'index'])->name('reports.index');
+    Route::post('/laporan/cap/siapkan', [ReportProofController::class, 'prepare'])->name('report-proofs.prepare')->middleware('throttle:10,1,report-proofs.prepare');
+    Route::post('/laporan/cap/konfirmasi', [ReportProofController::class, 'confirm'])->name('report-proofs.confirm')->middleware('throttle:60,1,report-proofs.confirm');
     Route::view('/saya', 'profile')->name('profile');
     Route::view('/panduan', 'guide')->name('guide');
     Route::get('/email/verifikasi/{id}/{hash}', [AuthController::class, 'verifyEmail'])->middleware('signed')->name('verification.verify');

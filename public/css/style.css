@@ -959,3 +959,11 @@ svg[hidden] { display: none; } /* [hidden] bawaan browser hanya berlaku untuk el
 .streak-icon { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; border-radius: 50%; background: #F59E0B; color: #fff; }
 .streak.is-done .streak-icon { background: #EA580C; }
 .plan-card form { margin-top: 12px; }
+/* Cap laporan di blockchain */
+.proof-card { padding: 14px 16px; }
+.proof-state { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 8px; }
+.proof-state svg { flex-shrink: 0; margin-top: 2px; }
+.proof-state.is-ok { color: var(--income-strong); }
+.proof-state.is-changed { color: var(--warn); }
+.proof-hash { font-size: 12px; word-break: break-all; }
+.proof-card .btn { margin-top: 8px; }

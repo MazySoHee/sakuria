@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Category;
+use App\Models\ReportProof;
 use App\Models\Transaction;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -62,6 +63,11 @@ class ReportController extends Controller
             'prevIncome' => $trend[4]['income'],
             'prevExpense' => $trend[4]['expense'],
             'biggestRise' => $biggestRise,
+            // Cap laporan di blockchain: bandingkan hash saat ini dengan cap terakhir
+            'proof' => $proof = ReportProof::where('month', $month->format('Y-m'))->latest('id')->first(),
+            'digest' => $proof ? Transaction::monthDigest($month->format('Y-m')) : null,
+            'wallet' => $request->user()->solana_address,
+            'cluster' => config('services.solana.send_cluster'),
         ]);
     }
 }

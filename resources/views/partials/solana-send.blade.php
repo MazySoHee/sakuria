@@ -44,9 +44,11 @@
             return { status: res.status, json: json };
         }
 
-        window.sakuriaSendSol = async function (wallet, fields, onStatus) {
+        // urls (opsional): {prepare, confirm} untuk alur lain dengan pola yang sama, mis. cap laporan
+        window.sakuriaSendSol = async function (wallet, fields, onStatus, urls) {
+            urls = urls || { prepare: '{{ route('solana-send.prepare') }}', confirm: '{{ route('solana-send.confirm') }}' };
             onStatus('Menyiapkan transaksi…');
-            var prep = (await post('{{ route('solana-send.prepare') }}', fields)).json;
+            var prep = (await post(urls.prepare, fields)).json;
 
             onStatus('Menghubungkan ke ' + wallet.name + '…');
             var account;
@@ -76,7 +78,7 @@
             var explorer = 'https://explorer.solana.com/tx/' + sig + (cluster === 'mainnet' ? '' : '?cluster=' + cluster);
             for (var i = 0; i < 45; i++) {
                 onStatus('Transaksi terkirim, menunggu konfirmasi jaringan…', explorer);
-                var res = await post('{{ route('solana-send.confirm') }}', { signature: bytesToB64(out.signature) });
+                var res = await post(urls.confirm, { signature: bytesToB64(out.signature) });
                 if (res.status === 200) return res.json;
                 await new Promise(function (r) { setTimeout(r, 2000); });
             }
