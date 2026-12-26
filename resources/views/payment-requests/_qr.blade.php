@@ -30,7 +30,9 @@
             async function poll() {
                 try {
                     var res = await fetch('{{ $statusUrl }}', { headers: { 'Accept': 'application/json' } });
-                    if (res.ok && (await res.json()).paid) { location.reload(); return; }
+                    var data = res.ok ? await res.json() : {};
+                    if (data.paid) { location.reload(); return; }
+                    if (data.problem) { status.textContent = data.problem; status.classList.add('is-expense'); }
                 } catch (e) {}
                 // Setiap 3 detik selama 10 menit, lalu berhenti agar tidak membebani RPC
                 if (++tries < 200) setTimeout(poll, 3000);

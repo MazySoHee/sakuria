@@ -107,7 +107,7 @@ class PaymentRequestController extends Controller
             $paid = false; // RPC sesaat gagal: halaman mencoba lagi
         }
 
-        return response()->json(['paid' => $paid]);
+        return response()->json(['paid' => $paid, 'problem' => $paid ? null : $paymentRequest->problem]);
     }
 
     public function destroy(PaymentRequest $paymentRequest)

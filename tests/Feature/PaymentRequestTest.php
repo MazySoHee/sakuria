@@ -173,4 +173,33 @@ class PaymentRequestTest extends TestCase
         $this->get(route('payment-requests.show', $pr))->assertNotFound();
         $this->delete(route('payment-requests.destroy', $pr))->assertNotFound();
     }
+
+    public function test_status_explains_why_found_transaction_does_not_count(): void
+    {
+        $pr = $this->request();
+        $other = '6yFBqWcSeXbWUpMiwzSHBSSDmZkz98S22QU9j2vUVkoa';
+        $tx = fn (array $keys, array $pre, array $post, $err = null) => [
+            'meta' => ['err' => $err, 'preBalances' => $pre, 'postBalances' => $post],
+            'transaction' => ['message' => ['accountKeys' => array_map(fn ($k) => ['pubkey' => $k], $keys)]],
+        ];
+
+        $this->getJson(route('payment-requests.status', $pr))->assertExactJson(['paid' => false, 'problem' => null]);
+
+        // Bayar ke diri sendiri dari wallet penerima: saldo hanya berkurang biaya
+        $this->chainTx = $tx([self::ME], [4_000_000_000], [3_999_995_000]);
+        $this->getJson(route('payment-requests.status', $pr))->assertJson(['paid' => false, 'problem' => 'Transaksi ditemukan, tapi dikirim dari wallet penerima sendiri. Bayar dari wallet lain.']);
+
+        // Dikirim ke alamat lain
+        $this->chainTx = $tx([self::PAYER, $other], [5_000_000_000, 0], [4_749_995_000, 250_000_000]);
+        $this->getJson(route('payment-requests.status', $pr))->assertJsonPath('problem', 'Transaksi ditemukan, tapi tujuannya bukan wallet penerima. Jangan ubah alamat tujuan di wallet.');
+
+        $this->chainTx = $this->solTx(100_000_000);
+        $this->getJson(route('payment-requests.status', $pr))->assertJsonPath('problem', 'Transaksi ditemukan, tapi jumlahnya kurang dari yang diminta.');
+
+        $this->chainTx = $tx([self::PAYER, self::ME], [5_000_000_000, 0], [5_000_000_000, 0], ['InstructionError' => [0, 'Custom']]);
+        $this->getJson(route('payment-requests.status', $pr))->assertJsonPath('problem', 'Transaksi ditemukan tapi gagal di blockchain. Coba bayar lagi.');
+
+        $this->assertNull($pr->fresh()->paid_at);
+        $this->assertSame(0, CryptoHolding::count());
+    }
 }

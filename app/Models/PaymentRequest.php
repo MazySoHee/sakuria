@@ -71,6 +71,9 @@ class PaymentRequest extends Model
      * Cari pembayaran lewat reference: transaksi sukses yang menambah saldo penerima minimal sebesar jumlahnya.
      * Sama dengan validateTransfer di @solana/pay. Mengembalikan true bila (sudah) lunas.
      */
+    /** Alasan transaksi ber-reference yang ditemukan tidak dianggap lunas (diisi checkPayment, tidak disimpan) */
+    public ?string $problem = null;
+
     public function checkPayment(): bool
     {
         if ($this->paid_at || $this->network !== config('services.solana.send_cluster')) {
@@ -83,27 +86,44 @@ class PaymentRequest extends Model
             if ($sig['err'] !== null || ! ($tx = Solana::getTransaction($url, $sig['signature']))) {
                 continue;
             }
-            if (($tx['meta']['err'] ?? null) === null && bccomp($this->received($tx), $this->rawAmount()) >= 0) {
-                DB::transaction(function () use ($sig, $tx) {
-                    $this->forceFill([
-                        'tx_signature' => $sig['signature'],
-                        'payer' => $tx['transaction']['message']['accountKeys'][0]['pubkey'] ?? null,
-                        'paid_at' => now(),
-                    ])->save();
-                    // Koin yang diterima langsung masuk Aset Crypto pemilik (user_id eksplisit: bisa dipanggil dari halaman bayar publik)
-                    CryptoHolding::create([
-                        'user_id' => $this->user_id,
-                        'coin' => $this->coin,
-                        'quantity' => $this->amount,
-                        'note' => mb_substr('Minta bayar'.($this->note ? ': '.$this->note : ''), 0, 100),
-                    ]);
-                });
+            $received = ($tx['meta']['err'] ?? null) === null ? $this->received($tx) : '0';
+            if (bccomp($received, $this->rawAmount()) < 0) {
+                $this->problem ??= $this->mismatch($tx, $received);
 
-                return true;
+                continue;
             }
+            DB::transaction(function () use ($sig, $tx) {
+                $this->forceFill([
+                    'tx_signature' => $sig['signature'],
+                    'payer' => $tx['transaction']['message']['accountKeys'][0]['pubkey'] ?? null,
+                    'paid_at' => now(),
+                ])->save();
+                // Koin yang diterima langsung masuk Aset Crypto pemilik (user_id eksplisit: bisa dipanggil dari halaman bayar publik)
+                CryptoHolding::create([
+                    'user_id' => $this->user_id,
+                    'coin' => $this->coin,
+                    'quantity' => $this->amount,
+                    'note' => mb_substr('Minta bayar'.($this->note ? ': '.$this->note : ''), 0, 100),
+                ]);
+            });
+
+            return true;
         }
 
         return false;
+    }
+
+    /** Pesan untuk pengguna: kenapa transaksi ini tidak melunasi permintaan */
+    private function mismatch(array $tx, string $received): string
+    {
+        $payer = $tx['transaction']['message']['accountKeys'][0]['pubkey'] ?? null;
+
+        return match (true) {
+            ($tx['meta']['err'] ?? null) !== null => 'Transaksi ditemukan tapi gagal di blockchain. Coba bayar lagi.',
+            $payer === $this->recipient => 'Transaksi ditemukan, tapi dikirim dari wallet penerima sendiri. Bayar dari wallet lain.',
+            bccomp($received, '0') <= 0 => 'Transaksi ditemukan, tapi tujuannya bukan wallet penerima. Jangan ubah alamat tujuan di wallet.',
+            default => 'Transaksi ditemukan, tapi jumlahnya kurang dari yang diminta.',
+        };
     }
 
     /** Jumlah dalam satuan terkecil (lamport / unit token) */
