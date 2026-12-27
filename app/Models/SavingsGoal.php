@@ -4,19 +4,25 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToUser;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-/** Target tabungan: catatan progres saja, tidak memindahkan saldo kartu */
+/** Target tabungan: catatan progres saja, tidak memindahkan saldo. Bila terhubung wallet, terkumpul = nilai Rupiah isi wallet. */
 class SavingsGoal extends Model
 {
     use BelongsToUser;
 
-    protected $fillable = ['user_id', 'name', 'target_amount', 'saved_amount', 'target_date'];
+    protected $fillable = ['user_id', 'wallet_address_id', 'name', 'target_amount', 'saved_amount', 'target_date'];
 
     protected $casts = [
         'target_amount' => 'decimal:2',
-        'saved_amount'  => 'decimal:2',
-        'target_date'   => 'date',
+        'saved_amount' => 'decimal:2',
+        'target_date' => 'date',
     ];
+
+    public function wallet(): BelongsTo
+    {
+        return $this->belongsTo(WalletAddress::class, 'wallet_address_id');
+    }
 
     public function pct(): int
     {

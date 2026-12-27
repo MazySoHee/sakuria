@@ -16,6 +16,7 @@ use App\Http\Controllers\PaymentRequestController;
 use App\Http\Controllers\PriceAlertController;
 use App\Http\Controllers\RecurringTransactionController;
 use App\Http\Controllers\ReportController;
+use App\Http\Controllers\ReportProofController;
 use App\Http\Controllers\SavingsGoalController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\SolanaSendController;
@@ -28,12 +29,16 @@ use App\Http\Controllers\TransferController;
 use App\Http\Controllers\TwoFactorController;
 use App\Http\Controllers\UserTransferController;
 use App\Http\Controllers\WalletAddressController;
+use App\Http\Controllers\WalletHealthController;
 use App\Http\Controllers\WalletLoginController;
 use App\Http\Controllers\YearRecapController;
 use App\Http\Middleware\PinLock;
 use Illuminate\Support\Facades\Route;
 
 Route::view('/privasi', 'privacy')->name('privacy');
+// Halaman bayar untuk dibagikan: tanpa login, hanya lewat tautan bertanda tangan
+Route::get('/bayar/{id}', [PaymentRequestController::class, 'publicShow'])->name('pay.show')->whereNumber('id')->middleware(['signed', 'throttle:30,1,pay.show']);
+Route::get('/bayar/{id}/status', [PaymentRequestController::class, 'publicStatus'])->name('pay.status')->whereNumber('id')->middleware(['signed', 'throttle:40,1,pay.status']);
 Route::view('/syarat', 'terms')->name('terms');
 // Tamu melihat halaman depan, pengguna yang sudah masuk langsung ke Beranda
 Route::get('/', fn () => auth()->check() ? redirect()->route('dashboard') : view('welcome'))->name('home');
@@ -117,6 +122,11 @@ Route::middleware(['auth', PinLock::class])->group(function () {
     // Kirim SOL sungguhan dari wallet pengguna (diverifikasi di blockchain sebelum dicatat)
     Route::get('/kirim/sol', [SolanaSendController::class, 'create'])->name('solana-send.create');
     Route::post('/kirim/sol/siapkan', [SolanaSendController::class, 'prepare'])->name('solana-send.prepare')->middleware('throttle:10,1,solana-send.prepare');
+    Route::delete('/kirim/sol/alamat/{contact}', [SolanaSendController::class, 'destroyContact'])->name('solana-contacts.destroy');
+    Route::get('/wallet/kesehatan', [WalletHealthController::class, 'index'])->name('wallet-health.index');
+    Route::post('/wallet/kesehatan/siapkan', [WalletHealthController::class, 'prepare'])->name('wallet-health.prepare')->middleware('throttle:10,1,wallet-health.prepare');
+    Route::post('/wallet/kesehatan/konfirmasi', [WalletHealthController::class, 'confirm'])->name('wallet-health.confirm')->middleware('throttle:60,1,wallet-health.confirm');
+    Route::post('/kirim/sol/biaya', [SolanaSendController::class, 'estimate'])->name('solana-send.estimate')->middleware('throttle:30,1,solana-send.estimate');
     Route::post('/kirim/sol/konfirmasi', [SolanaSendController::class, 'confirm'])->name('solana-send.confirm')->middleware('throttle:60,1,solana-send.confirm');
     // Minta bayar lewat QR Solana Pay
     Route::get('/minta-bayar', [PaymentRequestController::class, 'index'])->name('payment-requests.index');
@@ -131,6 +141,8 @@ Route::middleware(['auth', PinLock::class])->group(function () {
     Route::get('/acara/{tag}', [EventController::class, 'show'])->name('events.show')->where('tag', '[\pL\pN_]{2,40}');
     Route::get('/rekap/{year?}', [YearRecapController::class, 'show'])->name('recap.show')->whereNumber('year');
     Route::get('/laporan', [ReportController::class, 'index'])->name('reports.index');
+    Route::post('/laporan/cap/siapkan', [ReportProofController::class, 'prepare'])->name('report-proofs.prepare')->middleware('throttle:10,1,report-proofs.prepare');
+    Route::post('/laporan/cap/konfirmasi', [ReportProofController::class, 'confirm'])->name('report-proofs.confirm')->middleware('throttle:60,1,report-proofs.confirm');
     Route::view('/saya', 'profile')->name('profile');
     Route::view('/panduan', 'guide')->name('guide');
     Route::get('/email/verifikasi/{id}/{hash}', [AuthController::class, 'verifyEmail'])->middleware('signed')->name('verification.verify');

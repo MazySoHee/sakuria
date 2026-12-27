@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\CryptoHolding;
+use App\Models\SolanaContact;
 use App\Models\User;
 use App\Models\UserTransfer;
 use App\Support\Solana;
@@ -25,10 +26,11 @@ class SolanaSendController extends Controller
         $coins = ['solana', ...array_keys($this->tokens())];
 
         return view('user-transfers.solana', [
-            'sender'   => $sender,
-            'cluster'  => config('services.solana.send_cluster'),
-            'coins'    => array_combine($coins, array_map(fn ($c) => CryptoHolding::COINS[$c][0], $coins)), // id => simbol
+            'sender' => $sender,
+            'cluster' => config('services.solana.send_cluster'),
+            'coins' => array_combine($coins, array_map(fn ($c) => CryptoHolding::COINS[$c][0], $coins)), // id => simbol
             'balances' => $sender ? $this->balances($sender) : null,
+            'contacts' => SolanaContact::orderBy('name')->get(['id', 'name', 'address']),
         ]);
     }
 
@@ -68,7 +70,7 @@ class SolanaSendController extends Controller
 
     private function balanceKey(string $address): string
     {
-        return 'sol-send-balance:' . config('services.solana.send_cluster') . ':' . $address;
+        return 'sol-send-balance:'.config('services.solana.send_cluster').':'.$address;
     }
 
     /** Langkah 1: validasi, cek saldo, susun transaksi. Rincian disimpan di sesi untuk diverifikasi nanti. */
@@ -76,19 +78,21 @@ class SolanaSendController extends Controller
     {
         $user = $request->user();
         $data = $request->validate([
-            'coin'    => ['sometimes', Rule::in(['solana', ...array_keys($this->tokens())])],
-            'mode'    => ['required', 'in:user,address'],
-            'phone'   => ['exclude_unless:mode,user', 'required', 'regex:/^08[0-9]{8,11}$/'],
+            'coin' => ['sometimes', Rule::in(['solana', ...array_keys($this->tokens())])],
+            'mode' => ['required', 'in:user,address'],
+            'phone' => ['exclude_unless:mode,user', 'required', 'regex:/^08[0-9]{8,11}$/'],
             'address' => ['exclude_unless:mode,address', 'required', 'string', 'max:64'],
-            'amount'  => ['required', 'numeric', 'gt:0', 'max:1000000', 'decimal:0,9'],
-            'note'    => ['nullable', 'string', 'max:100'],
+            'amount' => ['required', 'numeric', 'gt:0', 'max:1000000', 'decimal:0,9'],
+            'note' => ['nullable', 'string', 'max:100'],
             'onchain' => ['sometimes', 'boolean'],
+            'save_name' => ['exclude_unless:mode,address', 'nullable', 'string', 'max:50'],
         ], [
-            'phone.required'   => 'Nomor HP penerima wajib diisi.',
-            'phone.regex'      => 'Nomor HP harus diawali 08 dan berisi 10–13 angka.',
+            'phone.required' => 'Nomor HP penerima wajib diisi.',
+            'phone.regex' => 'Nomor HP harus diawali 08 dan berisi 10–13 angka.',
             'address.required' => 'Tempel alamat Solana penerima.',
-            'amount.gt'        => 'Jumlah harus lebih dari 0.',
-            'amount.decimal'   => 'Maksimal 9 angka di belakang koma.',
+            'amount.gt' => 'Jumlah harus lebih dari 0.',
+            'amount.decimal' => 'Maksimal 9 angka di belakang koma.',
+            'save_name.max' => 'Nama di buku alamat maksimal 50 karakter.',
         ]);
 
         // Memo Program memakan ±18 ribu compute unit per emoji/karakter non-ASCII: 100 emoji membuat transaksi gagal
@@ -133,20 +137,21 @@ class SolanaSendController extends Controller
 
         $tx = Solana::transferTransaction($from, $to, $lamports, $latest['blockhash'], $this->memo($data));
         $request->session()->put('sol_send', [
-            'coin'         => 'solana',
-            'from'         => $from,
-            'to'           => $to,
-            'lamports'     => $lamports,
-            'amount'       => bcdiv($lamports, Solana::LAMPORTS_PER_SOL, 9),
-            'note'         => $data['note'] ?? null,
+            'coin' => 'solana',
+            'from' => $from,
+            'to' => $to,
+            'lamports' => $lamports,
+            'amount' => bcdiv($lamports, Solana::LAMPORTS_PER_SOL, 9),
+            'note' => $data['note'] ?? null,
             'recipient_id' => $recipient?->id,
-            'last_valid'   => (int) $latest['lastValidBlockHeight'],
+            'save_name' => $data['save_name'] ?? null,
+            'last_valid' => (int) $latest['lastValidBlockHeight'],
         ]);
 
         return response()->json([
             'transaction' => base64_encode($tx),
-            'chain'       => 'solana:' . config('services.solana.send_cluster'),
-            'from'        => $from,
+            'chain' => 'solana:'.config('services.solana.send_cluster'),
+            'from' => $from,
         ]);
     }
 
@@ -156,7 +161,7 @@ class SolanaSendController extends Controller
         $coin = $data['coin'];
         $symbol = CryptoHolding::COINS[$coin][0];
         [$mint, $decimals] = $this->tokens()[$coin];
-        if (preg_match('/\.\d{' . ($decimals + 1) . ',}$/', (string) $data['amount'])) {
+        if (preg_match('/\.\d{'.($decimals + 1).',}$/', (string) $data['amount'])) {
             throw ValidationException::withMessages(['amount' => "Maksimal {$decimals} angka di belakang koma untuk {$symbol}."]);
         }
         $amount = bcmul((string) $data['amount'], bcpow('10', (string) $decimals, 0), 0);
@@ -180,33 +185,82 @@ class SolanaSendController extends Controller
         }
         $have = $sourceInfo['data']['parsed']['info']['tokenAmount']['amount'] ?? '0';
         if (bccomp($amount, $have) > 0) {
-            throw ValidationException::withMessages(['amount' => "Saldo {$symbol} wallet-mu tidak cukup: " . $this->fmt(bcdiv($have, bcpow('10', (string) $decimals, 0), $decimals)) . " {$symbol}."]);
+            throw ValidationException::withMessages(['amount' => "Saldo {$symbol} wallet-mu tidak cukup: ".$this->fmt(bcdiv($have, bcpow('10', (string) $decimals, 0), $decimals))." {$symbol}."]);
         }
         $fee = bcadd($rent, (string) Solana::BASE_FEE_LAMPORTS);
         if (bccomp($fee, $sol) > 0) {
-            throw ValidationException::withMessages(['amount' => 'SOL untuk biaya jaringan tidak cukup: perlu ±' . $this->fmt(bcdiv($fee, Solana::LAMPORTS_PER_SOL, 9)) . ' SOL'
-                . ($rent !== '0' ? " (termasuk membuat akun {$symbol} penerima)." : '.')]);
+            throw ValidationException::withMessages(['amount' => 'SOL untuk biaya jaringan tidak cukup: perlu ±'.$this->fmt(bcdiv($fee, Solana::LAMPORTS_PER_SOL, 9)).' SOL'
+                .($rent !== '0' ? " (termasuk membuat akun {$symbol} penerima)." : '.')]);
         }
 
         $tx = Solana::tokenTransferTransaction($from, $to, $mint, $amount, $decimals, $latest['blockhash'], $this->memo($data));
         $request->session()->put('sol_send', [
-            'coin'         => $coin,
-            'from'         => $from,
-            'to'           => $to,
-            'mint'         => $mint,
-            'source'       => $source,
-            'dest'         => $dest,
-            'raw'          => $amount,
-            'amount'       => bcdiv($amount, bcpow('10', (string) $decimals, 0), $decimals),
-            'note'         => $data['note'] ?? null,
+            'coin' => $coin,
+            'from' => $from,
+            'to' => $to,
+            'mint' => $mint,
+            'source' => $source,
+            'dest' => $dest,
+            'raw' => $amount,
+            'amount' => bcdiv($amount, bcpow('10', (string) $decimals, 0), $decimals),
+            'note' => $data['note'] ?? null,
             'recipient_id' => $recipient?->id,
-            'last_valid'   => (int) $latest['lastValidBlockHeight'],
+            'save_name' => $data['save_name'] ?? null,
+            'last_valid' => (int) $latest['lastValidBlockHeight'],
         ]);
 
         return response()->json([
             'transaction' => base64_encode($tx),
-            'chain'       => 'solana:' . config('services.solana.send_cluster'),
-            'from'        => $from,
+            'chain' => 'solana:'.config('services.solana.send_cluster'),
+            'from' => $from,
+        ]);
+    }
+
+    /**
+     * Simulasi biaya sebelum mengirim: biaya jaringan + sewa akun token penerima (bila belum ada),
+     * dan jumlah minimal untuk alamat yang masih kosong. Tidak menyentuh sesi kiriman.
+     */
+    public function estimate(Request $request)
+    {
+        $data = $request->validate([
+            'coin' => ['sometimes', Rule::in(['solana', ...array_keys($this->tokens())])],
+            'mode' => ['required', 'in:user,address'],
+            'phone' => ['exclude_unless:mode,user', 'required', 'regex:/^08[0-9]{8,11}$/'],
+            'address' => ['exclude_unless:mode,address', 'required', 'string', 'max:64'],
+        ]);
+        [$to] = $this->recipient($data, $request->user());
+        $coin = $data['coin'] ?? 'solana';
+
+        $url = config('services.solana.send_rpc_url');
+        try {
+            $rent = '0';
+            $min = null;
+            if ($coin === 'solana') {
+                if ((string) Solana::rpc($url, 'getBalance', [$to, ['commitment' => 'confirmed']])['value'] === '0') {
+                    $min = (string) Solana::rpc($url, 'getMinimumBalanceForRentExemption', [0]);
+                }
+            } else {
+                $dest = Solana::associatedTokenAddress($to, $this->tokens()[$coin][0]);
+                if (Solana::rpc($url, 'getMultipleAccounts', [[$dest], ['encoding' => 'base64', 'commitment' => 'confirmed']])['value'][0] === null) {
+                    $rent = (string) Solana::rpc($url, 'getMinimumBalanceForRentExemption', [165]); // 165 byte = akun token
+                }
+            }
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json(['message' => 'Biaya belum bisa dihitung: jaringan Solana tidak bisa dihubungi.'], 503);
+        }
+
+        $total = bcadd((string) Solana::BASE_FEE_LAMPORTS, $rent);
+        $sol = fn (string $l) => $this->fmt(bcdiv($l, Solana::LAMPORTS_PER_SOL, 9));
+        $price = config('services.solana.send_cluster') === 'mainnet' ? (CryptoHolding::prices()['idr']['solana'] ?? null) : null;
+
+        return response()->json([
+            'fee' => $sol((string) Solana::BASE_FEE_LAMPORTS),
+            'rent' => $rent === '0' ? null : $sol($rent),
+            'total' => $sol($total),
+            'total_idr' => $price ? 'Rp '.number_format(max(1, (float) bcdiv($total, Solana::LAMPORTS_PER_SOL, 9) * $price), 0, ',', '.') : null,
+            'min_amount' => $min === null ? null : $sol($min),
         ]);
     }
 
@@ -264,24 +318,36 @@ class SolanaSendController extends Controller
 
         try {
             UserTransfer::create([
-                'sender_id'    => $request->user()->id,
+                'sender_id' => $request->user()->id,
                 'recipient_id' => $pending['recipient_id'],
-                'coin'         => $pending['coin'],
-                'amount'       => $pending['amount'],
-                'note'         => $pending['note'],
-                'network'      => config('services.solana.send_cluster'),
-                'to_address'   => $pending['to'],
+                'coin' => $pending['coin'],
+                'amount' => $pending['amount'],
+                'note' => $pending['note'],
+                'network' => config('services.solana.send_cluster'),
+                'to_address' => $pending['to'],
                 'tx_signature' => $signature,
             ]);
         } catch (UniqueConstraintViolationException) {
             $fail('Transaksi ini sudah tercatat.');
         }
 
+        // Disimpan setelah terverifikasi: alamat di buku alamat pasti pernah menerima kiriman
+        if (filled($pending['save_name'] ?? null)) {
+            SolanaContact::updateOrCreate(['address' => $pending['to']], ['name' => trim($pending['save_name'])]);
+        }
+
         $request->session()->forget('sol_send');
         Cache::forget($this->balanceKey($pending['from'])); // saldo yang tampil berikutnya sudah terpotong
-        session()->flash('success', CryptoHolding::COINS[$pending['coin']][0] . ' terkirim dan terverifikasi di jaringan Solana.');
+        session()->flash('success', CryptoHolding::COINS[$pending['coin']][0].' terkirim dan terverifikasi di jaringan Solana.');
 
         return response()->json(['redirect' => route('user-transfers.index')]);
+    }
+
+    public function destroyContact(SolanaContact $contact)
+    {
+        $contact->delete();
+
+        return redirect()->route('solana-send.create')->with('success', "{$contact->name} dihapus dari buku alamat.");
     }
 
     /** Penerima memilih apakah wallet tertautnya boleh menerima kiriman lewat nomor HP */
@@ -338,6 +404,7 @@ class SolanaSendController extends Controller
                     && (string) ($info['tokenAmount']['amount'] ?? '') === $pending['raw']) {
                     return true;
                 }
+
                 continue;
             }
             if (($ix['program'] ?? null) === 'system' && ($ix['parsed']['type'] ?? null) === 'transfer'

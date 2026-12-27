@@ -36,6 +36,7 @@
                 @endif
             </span>
         </div>
+        <p class="hint" style="margin-bottom: 8px"><a href="{{ route('wallet-health.index') }}">Cek kesehatan wallet</a>: akun token kosong, token mencurigakan, sisa SOL untuk biaya.</p>
         <p class="hint" style="margin-bottom: 12px">Kamu akan menyetujui transaksinya di wallet; kiriman di blockchain tidak bisa dibatalkan.</p>
 
         @if (count($coins) > 1)
@@ -65,10 +66,23 @@
 
         <div class="field" data-mode="address" hidden>
             <label class="label" for="address">Alamat Solana Penerima</label>
+            @if ($contacts->isNotEmpty())
+                <div class="chips-wrap" style="margin-bottom: 8px" aria-label="Buku alamat">
+                    @foreach ($contacts as $c)
+                        <button type="button" class="choice" data-contact="{{ $c->address }}">{{ $c->name }} <small>{{ substr($c->address, 0, 4) }}…{{ substr($c->address, -4) }}</small></button>
+                    @endforeach
+                </div>
+            @endif
             <input class="input" type="text" name="address" id="address" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"
                    placeholder="Tempel alamat" aria-describedby="address-hint address-error">
             <div class="hint" id="address-hint">Periksa ulang alamatnya. Kiriman ke alamat salah tidak bisa dikembalikan. Untuk USDC/USDT, pakai alamat wallet, bukan alamat akun token.</div>
             <div class="error-text" id="address-error"></div>
+            <div class="hint" id="contact-match" aria-live="polite"></div>
+            <div id="save-wrap" style="margin-top: 8px">
+                <label class="label" for="save_name">Simpan ke buku alamat <span class="label-opt">(opsional)</span></label>
+                <input class="input" type="text" name="save_name" id="save_name" maxlength="50" placeholder="Nama, mis. Wallet Budi" aria-describedby="save_name-error">
+                <div class="error-text" id="save_name-error"></div>
+            </div>
         </div>
 
         <div class="field">
@@ -93,9 +107,33 @@
         </fieldset>
 
         <div class="error-text" id="wallet-error" role="alert"></div>
+        <p class="hint" id="fee-estimate" aria-live="polite"></p>
         <p class="hint" id="sol-status" aria-live="polite"></p>
         <button type="submit" class="btn btn-block" id="sol-submit"><x-icon name="arrow-left-right" size="18" /> <span id="sol-submit-text">Kirim SOL</span></button>
     </form>
+
+    @if ($contacts->isNotEmpty())
+        <details class="panel" style="margin-top: 12px; padding: 12px 16px">
+            <summary class="list-title" style="cursor: pointer; min-height: 44px; display: flex; align-items: center">Kelola buku alamat ({{ $contacts->count() }})</summary>
+            <ul class="list" aria-label="Buku alamat Solana">
+                @foreach ($contacts as $c)
+                    <li>
+                        <div class="list-item">
+                            <span class="list-body">
+                                <span class="list-title">{{ $c->name }}</span>
+                                <span class="list-sub" style="overflow-wrap: anywhere">{{ $c->address }}</span>
+                            </span>
+                            <form action="{{ route('solana-contacts.destroy', $c) }}" method="POST" style="margin:0" onsubmit="return confirm('Hapus {{ e($c->name) }} dari buku alamat?')">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" class="icon-btn is-danger" aria-label="Hapus {{ $c->name }} dari buku alamat"><x-icon name="trash" size="18" /></button>
+                            </form>
+                        </div>
+                    </li>
+                @endforeach
+            </ul>
+        </details>
+    @endif
 
     @include('partials.solana-send')
     @include('partials.recipient-lookup')
@@ -141,6 +179,53 @@
             setTimeout(renderWallets, 300);
             window.addEventListener('wallet-standard:register-wallet', function () { setTimeout(renderWallets, 0); });
 
+            // Buku alamat + peringatan alamat mirip: penipu mengirim debu dari alamat yang awal & akhirnya sama
+            // dengan kontakmu (address poisoning), berharap kamu menyalinnya dari riwayat
+            var contacts = @json($contacts->map(fn ($c) => ['name' => $c->name, 'address' => $c->address])->values());
+            var addr = form.address, match = document.getElementById('contact-match'), saveWrap = document.getElementById('save-wrap');
+            function checkAddress() {
+                var a = addr.value.trim(), known = null, lookalike = null;
+                contacts.forEach(function (c) {
+                    if (c.address === a) known = c;
+                    else if (a.length > 8 && c.address.slice(0, 4) === a.slice(0, 4) && c.address.slice(-4) === a.slice(-4)) lookalike = c;
+                });
+                saveWrap.hidden = !!known;
+                match.className = lookalike && !known ? 'error-text' : 'hint';
+                match.textContent = known ? 'Tersimpan di buku alamat: ' + known.name + '.'
+                    : lookalike ? 'Awas: alamat ini mirip ' + lookalike.name + ' tapi BERBEDA di tengahnya. Bisa jadi alamat palsu, jangan kirim sebelum dicek.' : '';
+            }
+            addr.addEventListener('input', checkAddress);
+            form.querySelectorAll('[data-contact]').forEach(function (b) {
+                b.addEventListener('click', function () { addr.value = b.dataset.contact; checkAddress(); estimateFee(); });
+            });
+
+            // Simulasi biaya: dihitung ulang saat koin atau penerima berubah
+            var feeBox = document.getElementById('fee-estimate'), feeTimer, feeSeq = 0;
+            function estimateFee() {
+                clearTimeout(feeTimer);
+                feeTimer = setTimeout(function () {
+                    var mode = form.mode.value, to = mode === 'user' ? form.phone.value.trim() : form.address.value.trim();
+                    if (mode === 'user' ? !/^08[0-9]{8,11}$/.test(to) : to.length < 32) { feeBox.textContent = ''; return; }
+                    var seq = ++feeSeq, symbol = (form.querySelector('input[name="coin"]:checked') || {dataset: {symbol: 'SOL'}}).dataset.symbol;
+                    feeBox.textContent = 'Menghitung biaya…';
+                    fetch('{{ route('solana-send.estimate') }}', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}'},
+                        body: JSON.stringify({coin: form.coin.value, mode: mode, phone: form.phone.value.trim(), address: form.address.value.trim()})
+                    }).then(function (r) { return r.json().then(function (d) { return {ok: r.ok, d: d}; }); }).then(function (res) {
+                        if (seq !== feeSeq) return; // sudah ada hitungan yang lebih baru
+                        var d = res.d;
+                        if (!res.ok) { feeBox.textContent = d.message && !d.errors ? d.message : ''; return; }
+                        var text = 'Perkiraan biaya: ' + d.total + ' SOL' + (d.total_idr ? ' (±' + d.total_idr + ')' : '') + '. ';
+                        text += d.rent ? 'Terdiri dari biaya jaringan ' + d.fee + ' SOL + ' + d.rent + ' SOL untuk membuat akun ' + symbol + ' penerima (sekali saja, ditanggung pengirim). ' : 'Hanya biaya jaringan. ';
+                        if (d.min_amount) text += 'Alamat penerima masih kosong, jadi kirim minimal ' + d.min_amount + ' SOL. ';
+                        feeBox.textContent = text + 'Wallet bisa menambah sedikit biaya prioritas.';
+                    }).catch(function () { if (seq === feeSeq) feeBox.textContent = ''; });
+                }, 500);
+            }
+            ['phone', 'address'].forEach(function (f) { form[f].addEventListener('input', estimateFee); });
+            form.querySelectorAll('input[name="coin"], input[name="mode"]').forEach(function (el) { el.addEventListener('change', estimateFee); });
+
             sakuriaRecipientLookup(document.getElementById('phone'), document.getElementById('phone-hint'));
 
             form.addEventListener('submit', async function (e) {
@@ -153,7 +238,8 @@
                 try {
                     var result = await sakuriaSendSol(wallets[picked.value], {
                         coin: form.coin.value, mode: form.mode.value, phone: form.phone.value.trim(), address: form.address.value.trim(),
-                        amount: form.amount.value, note: form.note.value, onchain: form.onchain.checked
+                        amount: form.amount.value, note: form.note.value, onchain: form.onchain.checked,
+                        save_name: saveWrap.hidden ? '' : form.save_name.value.trim()
                     }, function (text, explorer) {
                         status.textContent = text + ' ';
                         if (explorer) {
@@ -165,7 +251,7 @@
                     location.href = result.redirect;
                 } catch (err) {
                     var fields = err.fields || {}, shown = false;
-                    ['phone', 'address', 'amount', 'note'].forEach(function (f) {
+                    ['phone', 'address', 'amount', 'note', 'save_name'].forEach(function (f) {
                         if (fields[f]) { document.getElementById(f + '-error').textContent = fields[f][0]; shown = true; }
                     });
                     if (!shown) document.getElementById('wallet-error').textContent = err.message;

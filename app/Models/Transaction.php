@@ -298,6 +298,23 @@ class Transaction extends Model
     }
 
     /**
+     * Sidik jari SHA-256 semua transaksi satu bulan (format tetap, urut tanggal lalu id).
+     * Menambah, mengubah, atau menghapus satu transaksi saja membuat hasilnya berbeda.
+     *
+     * @return array{hash: string, count: int}
+     */
+    public static function monthDigest(string $month): array
+    {
+        $start = Carbon::createFromFormat('!Y-m', $month);
+        $rows = static::whereBetween('transaction_date', [$start->toDateString(), $start->copy()->endOfMonth()->toDateString().' 23:59:59'])
+            ->orderBy('transaction_date')->orderBy('id')->get()
+            ->map(fn ($t) => implode('|', [$t->id, $t->transaction_date->toDateString(), $t->type, number_format((float) $t->amount, 2, '.', ''),
+                $t->category_id, $t->account_id, str_replace(["\r", "\n"], ' ', (string) $t->description)]));
+
+        return ['hash' => hash('sha256', "sakuria-laporan-v1\n{$month}\n".$rows->implode("\n")), 'count' => $rows->count()];
+    }
+
+    /**
      * Runtutan mencatat: jumlah hari berturut-turut ada transaksi yang dicatat (menurut waktu dicatat, bukan tanggal transaksi).
      * Bila hari ini belum mencatat, runtutan sampai kemarin masih dihitung tapi `today` = false.
      */

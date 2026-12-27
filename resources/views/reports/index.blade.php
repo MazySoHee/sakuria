@@ -119,6 +119,69 @@
     </details>
 </section>
 
+<div class="section-head"><h2 class="section-title">Bukti di blockchain</h2></div>
+<section class="panel proof-card" aria-labelledby="proof-title">
+    <h3 class="sr-only" id="proof-title">Cap laporan di blockchain</h3>
+    @if ($proof)
+        @php $same = $digest['hash'] === $proof->hash; @endphp
+        <p class="proof-state {{ $same ? 'is-ok' : 'is-changed' }}" role="status">
+            <x-icon :name="$same ? 'check-circle' : 'alert-circle'" size="20" />
+            <span>
+                @if ($same)
+                    <strong>Cocok.</strong> {{ $proof->transaction_count }} transaksi bulan ini tidak berubah sejak dicap {{ $proof->created_at->translatedFormat('j M Y, H:i') }}.
+                @else
+                    <strong>Berubah.</strong> Ada transaksi yang ditambah, diubah, atau dihapus sejak dicap {{ $proof->created_at->translatedFormat('j M Y, H:i') }} (dulu {{ $proof->transaction_count }}, sekarang {{ $digest['count'] }} transaksi).
+                @endif
+            </span>
+        </p>
+        <p class="hint">Sidik jari: <code class="proof-hash">{{ $proof->hash }}</code> · <a href="{{ $proof->explorerUrl() }}" target="_blank" rel="noopener">Lihat di Explorer</a></p>
+    @else
+        <p class="page-sub">Tulis sidik jari (hash SHA-256) laporan ini ke blockchain Solana {{ $cluster }}. Isi laporan tidak ikut terkirim, hanya hash-nya. Nanti kamu bisa membuktikan laporan belum diubah sejak dicap, cocok untuk kas kelas atau organisasi.</p>
+    @endif
+
+    @if (! $wallet)
+        <p class="hint"><a href="{{ route('profile') }}">Tautkan wallet</a> di menu Saya untuk mengecap laporan.</p>
+    @elseif (! $month->isFuture())
+        <div class="no-print">
+            <button type="button" class="btn btn-ghost btn-block" id="proof-btn" data-month="{{ $month->format('Y-m') }}">
+                <x-icon name="shield" size="18" /> {{ $proof ? 'Cap ulang laporan ini' : 'Cap laporan di blockchain' }}
+            </button>
+            <p class="hint" id="proof-status" aria-live="polite">Biaya jaringan ±0,000005 SOL, dibayar dari wallet tertaut.</p>
+        </div>
+    @endif
+</section>
+
+@if ($wallet && ! $month->isFuture())
+    @include('partials.solana-send')
+    <script>
+        (function () {
+            var chain = 'solana:{{ $cluster }}', btn = document.getElementById('proof-btn'), status = document.getElementById('proof-status');
+            btn.addEventListener('click', async function () {
+                var wallets = sakuriaWallets(chain);
+                if (!wallets.length) {
+                    status.textContent = 'Wallet tidak terdeteksi. Pasang ekstensi Phantom atau Solflare, atau buka Sakuria dari browser di aplikasi wallet-mu.';
+                    return;
+                }
+                btn.disabled = true;
+                try {
+                    var result = await sakuriaSendSol(wallets[0], { month: btn.dataset.month }, function (text, explorer) {
+                        status.textContent = text + ' ';
+                        if (explorer) {
+                            var a = document.createElement('a');
+                            a.href = explorer; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Lihat di Explorer';
+                            status.appendChild(a);
+                        }
+                    }, { prepare: '{{ route('report-proofs.prepare') }}', confirm: '{{ route('report-proofs.confirm') }}' });
+                    location.href = result.redirect;
+                } catch (err) {
+                    status.textContent = err.message;
+                    btn.disabled = false;
+                }
+            });
+        })();
+    </script>
+@endif
+
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
     (function () {

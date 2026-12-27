@@ -25,7 +25,7 @@
                         <span class="cat-icon {{ $done ? 'income' : '' }}" aria-hidden="true"><x-icon :name="$done ? 'check' : 'target'" /></span>
                         <span class="list-body">
                             <span class="list-title">{{ $goal->name }}</span>
-                            <span class="list-sub">{{ $rp($goal->saved_amount) }} dari {{ $rp($goal->target_amount) }}</span>
+                            <span class="list-sub">{{ $rp($goal->saved_amount) }} dari {{ $rp($goal->target_amount) }}@if ($goal->wallet) · dari wallet {{ $goal->wallet->label ?: $goal->wallet->shortAddress() }}@endif</span>
                         </span>
                         @if ($done)
                             <span class="meter-state is-ok"><x-icon name="check-circle" size="16" /> Tercapai</span>
