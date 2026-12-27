@@ -65,10 +65,23 @@
 
         <div class="field" data-mode="address" hidden>
             <label class="label" for="address">Alamat Solana Penerima</label>
+            @if ($contacts->isNotEmpty())
+                <div class="chips-wrap" style="margin-bottom: 8px" aria-label="Buku alamat">
+                    @foreach ($contacts as $c)
+                        <button type="button" class="choice" data-contact="{{ $c->address }}">{{ $c->name }} <small>{{ substr($c->address, 0, 4) }}…{{ substr($c->address, -4) }}</small></button>
+                    @endforeach
+                </div>
+            @endif
             <input class="input" type="text" name="address" id="address" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"
                    placeholder="Tempel alamat" aria-describedby="address-hint address-error">
             <div class="hint" id="address-hint">Periksa ulang alamatnya. Kiriman ke alamat salah tidak bisa dikembalikan. Untuk USDC/USDT, pakai alamat wallet, bukan alamat akun token.</div>
             <div class="error-text" id="address-error"></div>
+            <div class="hint" id="contact-match" aria-live="polite"></div>
+            <div id="save-wrap" style="margin-top: 8px">
+                <label class="label" for="save_name">Simpan ke buku alamat <span class="label-opt">(opsional)</span></label>
+                <input class="input" type="text" name="save_name" id="save_name" maxlength="50" placeholder="Nama, mis. Wallet Budi" aria-describedby="save_name-error">
+                <div class="error-text" id="save_name-error"></div>
+            </div>
         </div>
 
         <div class="field">
@@ -96,6 +109,29 @@
         <p class="hint" id="sol-status" aria-live="polite"></p>
         <button type="submit" class="btn btn-block" id="sol-submit"><x-icon name="arrow-left-right" size="18" /> <span id="sol-submit-text">Kirim SOL</span></button>
     </form>
+
+    @if ($contacts->isNotEmpty())
+        <details class="panel" style="margin-top: 12px; padding: 12px 16px">
+            <summary class="list-title" style="cursor: pointer; min-height: 44px; display: flex; align-items: center">Kelola buku alamat ({{ $contacts->count() }})</summary>
+            <ul class="list" aria-label="Buku alamat Solana">
+                @foreach ($contacts as $c)
+                    <li>
+                        <div class="list-item">
+                            <span class="list-body">
+                                <span class="list-title">{{ $c->name }}</span>
+                                <span class="list-sub" style="overflow-wrap: anywhere">{{ $c->address }}</span>
+                            </span>
+                            <form action="{{ route('solana-contacts.destroy', $c) }}" method="POST" style="margin:0" onsubmit="return confirm('Hapus {{ e($c->name) }} dari buku alamat?')">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" class="icon-btn is-danger" aria-label="Hapus {{ $c->name }} dari buku alamat"><x-icon name="trash" size="18" /></button>
+                            </form>
+                        </div>
+                    </li>
+                @endforeach
+            </ul>
+        </details>
+    @endif
 
     @include('partials.solana-send')
     @include('partials.recipient-lookup')
@@ -141,6 +177,26 @@
             setTimeout(renderWallets, 300);
             window.addEventListener('wallet-standard:register-wallet', function () { setTimeout(renderWallets, 0); });
 
+            // Buku alamat + peringatan alamat mirip: penipu mengirim debu dari alamat yang awal & akhirnya sama
+            // dengan kontakmu (address poisoning), berharap kamu menyalinnya dari riwayat
+            var contacts = @json($contacts->map(fn ($c) => ['name' => $c->name, 'address' => $c->address])->values());
+            var addr = form.address, match = document.getElementById('contact-match'), saveWrap = document.getElementById('save-wrap');
+            function checkAddress() {
+                var a = addr.value.trim(), known = null, lookalike = null;
+                contacts.forEach(function (c) {
+                    if (c.address === a) known = c;
+                    else if (a.length > 8 && c.address.slice(0, 4) === a.slice(0, 4) && c.address.slice(-4) === a.slice(-4)) lookalike = c;
+                });
+                saveWrap.hidden = !!known;
+                match.className = lookalike && !known ? 'error-text' : 'hint';
+                match.textContent = known ? 'Tersimpan di buku alamat: ' + known.name + '.'
+                    : lookalike ? 'Awas: alamat ini mirip ' + lookalike.name + ' tapi BERBEDA di tengahnya. Bisa jadi alamat palsu, jangan kirim sebelum dicek.' : '';
+            }
+            addr.addEventListener('input', checkAddress);
+            form.querySelectorAll('[data-contact]').forEach(function (b) {
+                b.addEventListener('click', function () { addr.value = b.dataset.contact; checkAddress(); });
+            });
+
             sakuriaRecipientLookup(document.getElementById('phone'), document.getElementById('phone-hint'));
 
             form.addEventListener('submit', async function (e) {
@@ -153,7 +209,8 @@
                 try {
                     var result = await sakuriaSendSol(wallets[picked.value], {
                         coin: form.coin.value, mode: form.mode.value, phone: form.phone.value.trim(), address: form.address.value.trim(),
-                        amount: form.amount.value, note: form.note.value, onchain: form.onchain.checked
+                        amount: form.amount.value, note: form.note.value, onchain: form.onchain.checked,
+                        save_name: saveWrap.hidden ? '' : form.save_name.value.trim()
                     }, function (text, explorer) {
                         status.textContent = text + ' ';
                         if (explorer) {
@@ -165,7 +222,7 @@
                     location.href = result.redirect;
                 } catch (err) {
                     var fields = err.fields || {}, shown = false;
-                    ['phone', 'address', 'amount', 'note'].forEach(function (f) {
+                    ['phone', 'address', 'amount', 'note', 'save_name'].forEach(function (f) {
                         if (fields[f]) { document.getElementById(f + '-error').textContent = fields[f][0]; shown = true; }
                     });
                     if (!shown) document.getElementById('wallet-error').textContent = err.message;

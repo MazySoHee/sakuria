@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\SolanaContact;
 use App\Models\User;
 use App\Models\UserTransfer;
 use App\Support\Solana;
@@ -16,19 +17,29 @@ class SolanaSendTest extends TestCase
 
     // Kunci publik Solana yang sah
     private const A = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'; // pengirim
+
     private const B = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'; // penerima (pengguna Sakuria)
+
     private const C = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNpDvsPBvVnuoZp8Rr'; // alamat luar
+
     private const HASH = 'GHtXQBsoZHVnNFa9YevAzFr17DJjgHXk3ycTKD5xD3Zi';
 
     private User $sender;
+
     private User $recipient;
+
     /** Jawaban RPC tiruan, bisa diubah per tes */
     private array $balances = [self::A => 2_000_000_000, self::B => 1_000_000, self::C => 0];
+
     private ?array $chainTx = null;
+
     private int $blockHeight = 900;
+
     /** Tiru transaksi versi 1: RPC menolak permintaan dengan maxSupportedTransactionVersion 0 */
     private bool $txIsV1 = false;
+
     private bool $rpcDown = false;
+
     /** Akun on-chain untuk getMultipleAccounts (jsonParsed); yang tidak ada = null */
     private array $accounts = [];
 
@@ -108,7 +119,7 @@ class SolanaSendTest extends TestCase
         $this->assertEquals(0.5, (float) $t->amount);
 
         $this->get(route('user-transfers.index'))->assertOk()->assertSee('Ke EPjF…Dt1v (Bob S.)')->assertSee('-0,5 SOL')
-            ->assertSee('https://explorer.solana.com/tx/' . $t->tx_signature . '?cluster=devnet');
+            ->assertSee('https://explorer.solana.com/tx/'.$t->tx_signature.'?cluster=devnet');
         $this->actingAs($this->recipient)->get(route('user-transfers.index'))->assertSee('Dari Alice W.')->assertSee('+0,5 SOL');
 
         // Sesi sudah dipakai: konfirmasi ulang ditolak dan tidak tercatat dua kali
@@ -310,5 +321,42 @@ class SolanaSendTest extends TestCase
         $this->accounts[Solana::associatedTokenAddress(self::A, self::USDC)] = $this->tokenAccount('5000000');
         $this->assertSame(Solana::tokenTransferTransaction(self::A, self::B, self::USDC, '1000000', 6, self::HASH, 'kopi'),
             $tx(['coin' => 'usd-coin', 'amount' => '1', 'note' => 'kopi', 'onchain' => true]));
+    }
+
+    public function test_address_book_saves_only_after_verified_send_and_stays_private(): void
+    {
+        $send = ['mode' => 'address', 'address' => self::C, 'amount' => '0.001', 'save_name' => 'Wallet Budi'];
+
+        // Gagal di jaringan: tidak tersimpan
+        $this->prepare($send)->assertOk();
+        $this->chainTx = $this->chainTx(self::A, self::C, 1_000_000, ['InstructionError' => [0, 'Custom']]);
+        $this->confirm(random_bytes(64))->assertStatus(422);
+        $this->assertSame(0, SolanaContact::count());
+
+        // Terverifikasi: tersimpan dan muncul di halaman kirim; kirim ulang dengan nama baru hanya mengganti nama
+        $this->prepare($send)->assertOk();
+        $this->chainTx = $this->chainTx(self::A, self::C, 1_000_000);
+        $this->confirm(random_bytes(64))->assertOk();
+        $this->prepare(['save_name' => 'Budi'] + $send)->assertOk();
+        $this->confirm(random_bytes(64))->assertOk();
+        $contact = SolanaContact::sole();
+        $this->assertSame(['Budi', self::C, $this->sender->id], [$contact->name, $contact->address, $contact->user_id]);
+        $this->get(route('solana-send.create'))->assertSee('data-contact="'.self::C.'"', false)->assertSee('Budi');
+
+        // Mode pengguna Sakuria mengabaikan nama
+        $this->prepare(['save_name' => 'Bob'])->assertOk();
+        $this->chainTx = $this->chainTx(self::A, self::B, 500_000_000);
+        $this->confirm(random_bytes(64))->assertOk();
+        $this->assertSame(1, SolanaContact::count());
+
+        $this->prepare(['save_name' => str_repeat('x', 51)] + $send)->assertStatus(422)->assertJsonValidationErrors('save_name');
+
+        // Pengguna lain tidak melihat dan tidak bisa menghapus
+        $other = User::factory()->create(['phone' => '089999999996', 'solana_address' => self::C]);
+        $this->actingAs($other)->get(route('solana-send.create'))->assertDontSee('data-contact="', false);
+        $this->delete(route('solana-contacts.destroy', $contact))->assertNotFound();
+
+        $this->actingAs($this->sender)->delete(route('solana-contacts.destroy', $contact))->assertRedirect(route('solana-send.create'));
+        $this->assertSame(0, SolanaContact::count());
     }
 }
