@@ -216,6 +216,54 @@ class SolanaSendController extends Controller
         ]);
     }
 
+    /**
+     * Simulasi biaya sebelum mengirim: biaya jaringan + sewa akun token penerima (bila belum ada),
+     * dan jumlah minimal untuk alamat yang masih kosong. Tidak menyentuh sesi kiriman.
+     */
+    public function estimate(Request $request)
+    {
+        $data = $request->validate([
+            'coin' => ['sometimes', Rule::in(['solana', ...array_keys($this->tokens())])],
+            'mode' => ['required', 'in:user,address'],
+            'phone' => ['exclude_unless:mode,user', 'required', 'regex:/^08[0-9]{8,11}$/'],
+            'address' => ['exclude_unless:mode,address', 'required', 'string', 'max:64'],
+        ]);
+        [$to] = $this->recipient($data, $request->user());
+        $coin = $data['coin'] ?? 'solana';
+
+        $url = config('services.solana.send_rpc_url');
+        try {
+            $rent = '0';
+            $min = null;
+            if ($coin === 'solana') {
+                if ((string) Solana::rpc($url, 'getBalance', [$to, ['commitment' => 'confirmed']])['value'] === '0') {
+                    $min = (string) Solana::rpc($url, 'getMinimumBalanceForRentExemption', [0]);
+                }
+            } else {
+                $dest = Solana::associatedTokenAddress($to, $this->tokens()[$coin][0]);
+                if (Solana::rpc($url, 'getMultipleAccounts', [[$dest], ['encoding' => 'base64', 'commitment' => 'confirmed']])['value'][0] === null) {
+                    $rent = (string) Solana::rpc($url, 'getMinimumBalanceForRentExemption', [165]); // 165 byte = akun token
+                }
+            }
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json(['message' => 'Biaya belum bisa dihitung: jaringan Solana tidak bisa dihubungi.'], 503);
+        }
+
+        $total = bcadd((string) Solana::BASE_FEE_LAMPORTS, $rent);
+        $sol = fn (string $l) => $this->fmt(bcdiv($l, Solana::LAMPORTS_PER_SOL, 9));
+        $price = config('services.solana.send_cluster') === 'mainnet' ? (CryptoHolding::prices()['idr']['solana'] ?? null) : null;
+
+        return response()->json([
+            'fee' => $sol((string) Solana::BASE_FEE_LAMPORTS),
+            'rent' => $rent === '0' ? null : $sol($rent),
+            'total' => $sol($total),
+            'total_idr' => $price ? 'Rp '.number_format(max(1, (float) bcdiv($total, Solana::LAMPORTS_PER_SOL, 9) * $price), 0, ',', '.') : null,
+            'min_amount' => $min === null ? null : $sol($min),
+        ]);
+    }
+
     /** Catatan yang ditulis ke blockchain, hanya bila pengguna memintanya (publik & permanen) */
     private function memo(array $data): ?string
     {

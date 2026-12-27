@@ -122,6 +122,7 @@ Route::middleware(['auth', PinLock::class])->group(function () {
     Route::get('/kirim/sol', [SolanaSendController::class, 'create'])->name('solana-send.create');
     Route::post('/kirim/sol/siapkan', [SolanaSendController::class, 'prepare'])->name('solana-send.prepare')->middleware('throttle:10,1,solana-send.prepare');
     Route::delete('/kirim/sol/alamat/{contact}', [SolanaSendController::class, 'destroyContact'])->name('solana-contacts.destroy');
+    Route::post('/kirim/sol/biaya', [SolanaSendController::class, 'estimate'])->name('solana-send.estimate')->middleware('throttle:30,1,solana-send.estimate');
     Route::post('/kirim/sol/konfirmasi', [SolanaSendController::class, 'confirm'])->name('solana-send.confirm')->middleware('throttle:60,1,solana-send.confirm');
     // Minta bayar lewat QR Solana Pay
     Route::get('/minta-bayar', [PaymentRequestController::class, 'index'])->name('payment-requests.index');

@@ -106,6 +106,7 @@
         </fieldset>
 
         <div class="error-text" id="wallet-error" role="alert"></div>
+        <p class="hint" id="fee-estimate" aria-live="polite"></p>
         <p class="hint" id="sol-status" aria-live="polite"></p>
         <button type="submit" class="btn btn-block" id="sol-submit"><x-icon name="arrow-left-right" size="18" /> <span id="sol-submit-text">Kirim SOL</span></button>
     </form>
@@ -194,8 +195,35 @@
             }
             addr.addEventListener('input', checkAddress);
             form.querySelectorAll('[data-contact]').forEach(function (b) {
-                b.addEventListener('click', function () { addr.value = b.dataset.contact; checkAddress(); });
+                b.addEventListener('click', function () { addr.value = b.dataset.contact; checkAddress(); estimateFee(); });
             });
+
+            // Simulasi biaya: dihitung ulang saat koin atau penerima berubah
+            var feeBox = document.getElementById('fee-estimate'), feeTimer, feeSeq = 0;
+            function estimateFee() {
+                clearTimeout(feeTimer);
+                feeTimer = setTimeout(function () {
+                    var mode = form.mode.value, to = mode === 'user' ? form.phone.value.trim() : form.address.value.trim();
+                    if (mode === 'user' ? !/^08[0-9]{8,11}$/.test(to) : to.length < 32) { feeBox.textContent = ''; return; }
+                    var seq = ++feeSeq, symbol = (form.querySelector('input[name="coin"]:checked') || {dataset: {symbol: 'SOL'}}).dataset.symbol;
+                    feeBox.textContent = 'Menghitung biaya…';
+                    fetch('{{ route('solana-send.estimate') }}', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}'},
+                        body: JSON.stringify({coin: form.coin.value, mode: mode, phone: form.phone.value.trim(), address: form.address.value.trim()})
+                    }).then(function (r) { return r.json().then(function (d) { return {ok: r.ok, d: d}; }); }).then(function (res) {
+                        if (seq !== feeSeq) return; // sudah ada hitungan yang lebih baru
+                        var d = res.d;
+                        if (!res.ok) { feeBox.textContent = d.message && !d.errors ? d.message : ''; return; }
+                        var text = 'Perkiraan biaya: ' + d.total + ' SOL' + (d.total_idr ? ' (±' + d.total_idr + ')' : '') + '. ';
+                        text += d.rent ? 'Terdiri dari biaya jaringan ' + d.fee + ' SOL + ' + d.rent + ' SOL untuk membuat akun ' + symbol + ' penerima (sekali saja, ditanggung pengirim). ' : 'Hanya biaya jaringan. ';
+                        if (d.min_amount) text += 'Alamat penerima masih kosong, jadi kirim minimal ' + d.min_amount + ' SOL. ';
+                        feeBox.textContent = text + 'Wallet bisa menambah sedikit biaya prioritas.';
+                    }).catch(function () { if (seq === feeSeq) feeBox.textContent = ''; });
+                }, 500);
+            }
+            ['phone', 'address'].forEach(function (f) { form[f].addEventListener('input', estimateFee); });
+            form.querySelectorAll('input[name="coin"], input[name="mode"]').forEach(function (el) { el.addEventListener('change', estimateFee); });
 
             sakuriaRecipientLookup(document.getElementById('phone'), document.getElementById('phone-hint'));
 

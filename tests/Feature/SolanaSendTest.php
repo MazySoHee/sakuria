@@ -359,4 +359,25 @@ class SolanaSendTest extends TestCase
         $this->actingAs($this->sender)->delete(route('solana-contacts.destroy', $contact))->assertRedirect(route('solana-send.create'));
         $this->assertSame(0, SolanaContact::count());
     }
+
+    public function test_fee_estimate_before_sending(): void
+    {
+        $estimate = fn (array $f) => $this->postJson(route('solana-send.estimate'), $f);
+
+        // SOL ke pengguna yang sudah punya saldo: hanya biaya jaringan, sesi kiriman tidak tersentuh
+        $estimate(['mode' => 'user', 'phone' => $this->recipient->phone])->assertOk()
+            ->assertExactJson(['fee' => '0,000005', 'rent' => null, 'total' => '0,000005', 'total_idr' => null, 'min_amount' => null]);
+        $this->assertNull(session('sol_send'));
+
+        // SOL ke alamat kosong: ada jumlah minimal
+        $estimate(['mode' => 'address', 'address' => self::C])->assertOk()->assertJson(['min_amount' => '0,00089088']);
+
+        // USDC ke penerima tanpa akun token: pengirim menanggung sewa akun
+        $estimate(['coin' => 'usd-coin', 'mode' => 'address', 'address' => self::C])->assertOk()
+            ->assertJson(['rent' => '0,00203928', 'total' => '0,00204428']);
+
+        $estimate(['mode' => 'address', 'address' => 'bukan-alamat'])->assertStatus(422)->assertJsonValidationErrors('address');
+        $this->rpcDown = true;
+        $estimate(['mode' => 'user', 'phone' => $this->recipient->phone])->assertStatus(503);
+    }
 }
