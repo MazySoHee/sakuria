@@ -4,6 +4,12 @@
 @section('back', route('goals.index'))
 
 @section('content')
+@if ($goal->wallet)
+<section class="panel form-card">
+    <h2 class="label">Terhubung ke wallet</h2>
+    <p class="hint">Terkumpul dihitung otomatis dari isi wallet {{ $goal->wallet->label ?: $goal->wallet->shortAddress() }}. Kirim crypto ke wallet itu untuk menabung.</p>
+</section>
+@else
 <form action="{{ route('goals.deposit', $goal) }}" method="POST" class="panel form-card">
     @csrf
     <h2 class="label">Tambah setoran</h2>
@@ -16,6 +22,7 @@
     </div>
     <button type="submit" class="btn btn-block"><x-icon name="plus" size="18" /> Setor</button>
 </form>
+@endif
 
 <form action="{{ route('goals.update', $goal) }}" method="POST" class="panel form-card" style="margin-top: 14px">
     @csrf
