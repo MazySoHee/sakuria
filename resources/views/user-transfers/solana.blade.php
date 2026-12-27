@@ -36,6 +36,7 @@
                 @endif
             </span>
         </div>
+        <p class="hint" style="margin-bottom: 8px"><a href="{{ route('wallet-health.index') }}">Cek kesehatan wallet</a>: akun token kosong, token mencurigakan, sisa SOL untuk biaya.</p>
         <p class="hint" style="margin-bottom: 12px">Kamu akan menyetujui transaksinya di wallet; kiriman di blockchain tidak bisa dibatalkan.</p>
 
         @if (count($coins) > 1)

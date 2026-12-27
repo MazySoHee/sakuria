@@ -29,6 +29,7 @@ use App\Http\Controllers\TransferController;
 use App\Http\Controllers\TwoFactorController;
 use App\Http\Controllers\UserTransferController;
 use App\Http\Controllers\WalletAddressController;
+use App\Http\Controllers\WalletHealthController;
 use App\Http\Controllers\WalletLoginController;
 use App\Http\Controllers\YearRecapController;
 use App\Http\Middleware\PinLock;
@@ -122,6 +123,9 @@ Route::middleware(['auth', PinLock::class])->group(function () {
     Route::get('/kirim/sol', [SolanaSendController::class, 'create'])->name('solana-send.create');
     Route::post('/kirim/sol/siapkan', [SolanaSendController::class, 'prepare'])->name('solana-send.prepare')->middleware('throttle:10,1,solana-send.prepare');
     Route::delete('/kirim/sol/alamat/{contact}', [SolanaSendController::class, 'destroyContact'])->name('solana-contacts.destroy');
+    Route::get('/wallet/kesehatan', [WalletHealthController::class, 'index'])->name('wallet-health.index');
+    Route::post('/wallet/kesehatan/siapkan', [WalletHealthController::class, 'prepare'])->name('wallet-health.prepare')->middleware('throttle:10,1,wallet-health.prepare');
+    Route::post('/wallet/kesehatan/konfirmasi', [WalletHealthController::class, 'confirm'])->name('wallet-health.confirm')->middleware('throttle:60,1,wallet-health.confirm');
     Route::post('/kirim/sol/biaya', [SolanaSendController::class, 'estimate'])->name('solana-send.estimate')->middleware('throttle:30,1,solana-send.estimate');
     Route::post('/kirim/sol/konfirmasi', [SolanaSendController::class, 'confirm'])->name('solana-send.confirm')->middleware('throttle:60,1,solana-send.confirm');
     // Minta bayar lewat QR Solana Pay

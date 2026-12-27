@@ -114,6 +114,31 @@ class Solana
         return chr(1).str_repeat("\0", 64).$message;
     }
 
+    /**
+     * Tutup akun token kosong milik $owner; SOL sewanya kembali ke $owner.
+     * Satu instruksi CloseAccount (Token Program #9) per akun: [akun, tujuan = owner, otoritas = owner].
+     */
+    public static function closeAccountsTransaction(string $owner, array $accounts, string $blockhash): string
+    {
+        $ownerKey = self::publicKey($owner);
+        $hash = self::base58Decode($blockhash);
+        $keys = array_map(fn ($a) => self::publicKey($a), $accounts);
+        if ($ownerKey === null || strlen($hash) !== 32 || $accounts === [] || count($accounts) > 20 || in_array(null, $keys, true)) {
+            throw new \InvalidArgumentException('Alamat, blockhash, atau daftar akun tidak valid.');
+        }
+
+        $n = count($keys);
+        $message = chr(1).chr(0).chr(1)                          // 1 penanda tangan, Token Program read-only
+            .self::shortVec($n + 2).$ownerKey.implode('', $keys).self::publicKey(self::TOKEN_PROGRAM)
+            .$hash
+            .self::shortVec($n);
+        foreach (array_keys($keys) as $i) {
+            $message .= chr($n + 1).chr(3).chr($i + 1).chr(0).chr(0).chr(1).chr(9);
+        }
+
+        return chr(1).str_repeat("\0", 64).$message;
+    }
+
     public const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 
     public const ATA_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
