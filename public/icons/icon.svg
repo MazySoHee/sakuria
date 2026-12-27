@@ -1,23 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#2563EB"/>
-      <stop offset="1" stop-color="#1E3A8A"/>
-    </linearGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FDE68A"/>
-      <stop offset="1" stop-color="#F59E0B"/>
-    </linearGradient>
-    <path id="c" d="M-50 0a10 10 0 0 1 8-16a12 12 0 0 1 18-10a14 14 0 0 1 24-4a14 14 0 0 1 24 4a12 12 0 0 1 18 10a10 10 0 0 1 8 16a5 5 0 0 1-10 0h-80a5 5 0 0 1-10 0z"/>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2563EB"/><stop offset="1" stop-color="#1E3A8A"/></linearGradient><linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FDE68A"/><stop offset="1" stop-color="#F59E0B"/></linearGradient><linearGradient id="pink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE4EC"/><stop offset="1" stop-color="#F9A8D4"/></linearGradient><path id="p" d="M0 0C-44-26-54-82-26-116L0-100L26-116C54-82 44-26 0 0Z"/></defs>
   <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <!-- Logo Sakuria: koin emas bermotif awan mega mendung (batik Cirebon) -->
-  <circle cx="256" cy="262" r="176" fill="#0F2A6B" opacity=".35"/>
-  <circle cx="256" cy="250" r="176" fill="url(#gold)"/>
-  <circle cx="256" cy="250" r="150" fill="none" stroke="#B45309" stroke-width="8" opacity=".45"/>
-  <g transform="translate(256 300)" stroke-linejoin="round">
-    <use href="#c" transform="scale(2.6)" fill="#1E3A8A"/>
-    <use href="#c" transform="scale(1.85)" fill="none" stroke="#FCD34D" stroke-width="5.5"/>
-    <use href="#c" transform="scale(1.1)" fill="none" stroke="#FCD34D" stroke-width="9"/>
+  <!-- Logo Sakuria: bunga sakura dengan koin emas sebagai putiknya, uang yang mekar -->
+  <g transform="translate(256 262)">
+    <g transform="translate(0 10)" opacity=".3"><use href="#p" transform="rotate(0) scale(1.75)" fill="#0F2A6B"/><use href="#p" transform="rotate(72) scale(1.75)" fill="#0F2A6B"/><use href="#p" transform="rotate(144) scale(1.75)" fill="#0F2A6B"/><use href="#p" transform="rotate(216) scale(1.75)" fill="#0F2A6B"/><use href="#p" transform="rotate(288) scale(1.75)" fill="#0F2A6B"/></g>
+    <use href="#p" transform="rotate(0) scale(1.75)" fill="url(#pink)" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><use href="#p" transform="rotate(72) scale(1.75)" fill="url(#pink)" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><use href="#p" transform="rotate(144) scale(1.75)" fill="url(#pink)" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><use href="#p" transform="rotate(216) scale(1.75)" fill="url(#pink)" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><use href="#p" transform="rotate(288) scale(1.75)" fill="url(#pink)" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>
+    <path d="M0 0L41.1 -56.6" stroke="#BE185D" stroke-width="5" stroke-linecap="round"/><circle cx="41.1" cy="-56.6" r="7" fill="#BE185D"/><path d="M0 0L66.6 21.6" stroke="#BE185D" stroke-width="5" stroke-linecap="round"/><circle cx="66.6" cy="21.6" r="7" fill="#BE185D"/><path d="M0 0L0.0 70.0" stroke="#BE185D" stroke-width="5" stroke-linecap="round"/><circle cx="0.0" cy="70.0" r="7" fill="#BE185D"/><path d="M0 0L-66.6 21.6" stroke="#BE185D" stroke-width="5" stroke-linecap="round"/><circle cx="-66.6" cy="21.6" r="7" fill="#BE185D"/><path d="M0 0L-41.1 -56.6" stroke="#BE185D" stroke-width="5" stroke-linecap="round"/><circle cx="-41.1" cy="-56.6" r="7" fill="#BE185D"/>
+    <circle r="50" fill="url(#gold)" stroke="#B45309" stroke-width="7"/>
+    <text y="3" dominant-baseline="middle" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-weight="900" font-size="34" fill="#B45309">Rp</text>
   </g>
 </svg>
